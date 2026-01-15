@@ -23,12 +23,16 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
   const router = useRouter();
   const dispatch = useAppDispatch();
 
   const handleLogin = async () => {
+    // Clear previous errors
+    setErrorMessage('');
+
     if (!email || !password) {
-      Alert.alert('Error', 'Please fill in all fields');
+      setErrorMessage('Please fill in all fields');
       return;
     }
 
@@ -66,21 +70,25 @@ export default function LoginScreen() {
       router.replace('/(tabs)');
       
     } catch (error: any) {
-      let errorMessage = 'Login failed. Please try again.';
+      let errorMsg = 'Login failed. Please try again.';
       
       if (error.code === 'auth/invalid-email') {
-        errorMessage = 'Invalid email address.';
+        errorMsg = 'Invalid email address.';
       } else if (error.code === 'auth/user-not-found') {
-        errorMessage = 'No account found with this email.';
+        errorMsg = 'No account found with this email.';
       } else if (error.code === 'auth/wrong-password') {
-        errorMessage = 'Incorrect password.';
+        errorMsg = 'Incorrect password.';
       } else if (error.code === 'auth/too-many-requests') {
-        errorMessage = 'Too many failed attempts. Please try again later.';
+        errorMsg = 'Too many failed attempts. Please try again later.';
       } else if (error.code === 'auth/user-disabled') {
-        errorMessage = 'This account has been disabled. Please contact support.';
+        errorMsg = 'This account has been disabled. Please contact support.';
+      } else if (error.code === 'auth/invalid-credential') {
+        errorMsg = 'Invalid email or password.';
+      } else if (error.message) {
+        errorMsg = error.message;
       }
       
-      Alert.alert('Login Error', errorMessage);
+      setErrorMessage(errorMsg);
     } finally {
       setLoading(false);
     }
@@ -104,12 +112,22 @@ export default function LoginScreen() {
         </View>
 
         <View style={styles.form}>
+          {errorMessage ? (
+            <View style={styles.errorContainer}>
+              <Ionicons name="alert-circle" size={20} color={colors.error} />
+              <Text style={styles.errorText}>{errorMessage}</Text>
+            </View>
+          ) : null}
+
           <Text style={styles.label}>Email</Text>
           <TextInput
             style={styles.input}
             placeholder="Enter your email"
             value={email}
-            onChangeText={setEmail}
+            onChangeText={(text) => {
+              setEmail(text);
+              setErrorMessage('');
+            }}
             autoCapitalize="none"
             keyboardType="email-address"
             placeholderTextColor={colors.textSecondary}
@@ -121,7 +139,10 @@ export default function LoginScreen() {
               style={styles.passwordInput}
               placeholder="Enter your password"
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(text) => {
+                setPassword(text);
+                setErrorMessage('');
+              }}
               secureTextEntry={!showPassword}
               placeholderTextColor={colors.textSecondary}
             />
@@ -205,6 +226,21 @@ const styles = StyleSheet.create({
     padding: 24,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  errorContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.error + '20',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+    gap: 8,
+  },
+  errorText: {
+    flex: 1,
+    color: colors.error,
+    fontSize: 14,
+    fontWeight: '500',
   },
   label: {
     fontSize: 16,

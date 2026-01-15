@@ -33,6 +33,7 @@ export const verificationService = {
 
   async createVerificationCode(userId: string, email: string): Promise<VerificationCode> {
     try {
+      // Rate limiting check - maximum 5 codes per hour
       const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
       const rateLimitQuery = query(
         verificationCodesCollection,
@@ -40,14 +41,26 @@ export const verificationService = {
         where('createdAt', '>=', Timestamp.fromDate(oneHourAgo))
       );
       
-      const rateLimitSnapshot = await getCountFromServer(rateLimitQuery);
-      if (rateLimitSnapshot.data().count >= 5) {
-        throw new Error('Too many verification attempts. Please try again later.');
+      try {
+        const rateLimitSnapshot = await getCountFromServer(rateLimitQuery);
+        if (rateLimitSnapshot.data().count >= 5) {
+          throw new Error('Too many verification attempts. Please try again in an hour.');
+        }
+      } catch (error: any) {
+        // If aggregate query fails due to permissions, continue with manual count
+        console.warn('Aggregate query failed, using manual count:', error);
+        const snapshot = await getDocs(rateLimitQuery);
+        if (snapshot.size >= 5) {
+          throw new Error('Too many verification attempts. Please try again in an hour.');
+        }
       }
+      
+      // Delete old unverified codes for this user
       await this.deleteUserVerificationCodes(userId);
       
       const code = this.generateOTP();
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000); 
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+      
       const docRef = await addDoc(verificationCodesCollection, {
         userId,
         email,
@@ -66,8 +79,14 @@ export const verificationService = {
         verified: false,
         createdAt: new Date(),
       };
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error creating verification code:', error);
+      
+      // Provide more specific error messages
+      if (error.code === 'permission-denied') {
+        throw new Error('Unable to create verification code. Please try again or contact support.');
+      }
+      
       throw error;
     }
   },
@@ -104,32 +123,25 @@ export const verificationService = {
     } catch (error: any) {
       console.error('Error sending verification email:', error);
       
-      // If EmailJS fails in production, we should log it but not crash the app
-      // Users can still see the code in the app interface
       const errorMessage = error.text || error.message || 'Failed to send email';
       
-      // For production, you might want to use a different error handling strategy
+      // For production, log but don't crash
       if (process.env.NODE_ENV === 'production') {
-        // Log to your error monitoring service (Sentry, etc.)
         console.error('Email sending failed:', {
           email,
           error: errorMessage,
           timestamp: new Date().toISOString()
         });
-        
-        // Don't throw the error in production - let the user continue
-        // The code is stored in Firestore and can be entered manually
       } else {
         // In development, show the code
         console.log(`Development mode - Verification code for ${email}: ${code}`);
-        if (typeof window !== 'undefined') {
+        if (typeof window !== 'undefined' && typeof alert !== 'undefined') {
           alert(`Verification Code: ${code}\n\n(Email service error: ${errorMessage})`);
         }
       }
     }
   },
 
-  // Verify the code
   async verifyCode(userId: string, code: string): Promise<{ success: boolean; message?: string }> {
     try {
       const q = query(
@@ -179,8 +191,16 @@ export const verificationService = {
       
       return { success: true };
       
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error verifying code:', error);
+      
+      if (error.code === 'permission-denied') {
+        return { 
+          success: false, 
+          message: 'Unable to verify code. Please try again or contact support.' 
+        };
+      }
+      
       return { 
         success: false, 
         message: 'An error occurred while verifying your code. Please try again.' 
@@ -188,7 +208,6 @@ export const verificationService = {
     }
   },
 
-  // Get verification status
   async isUserVerified(userId: string): Promise<boolean> {
     try {
       const q = query(
@@ -205,13 +224,12 @@ export const verificationService = {
     }
   },
 
-  // Delete all verification codes for a user
   async deleteUserVerificationCodes(userId: string): Promise<void> {
     try {
       const q = query(
         verificationCodesCollection,
         where('userId', '==', userId),
-        where('verified', '==', false) // Only delete unverified codes
+        where('verified', '==', false)
       );
       
       const querySnapshot: QuerySnapshot<DocumentData> = await getDocs(q);
@@ -220,116 +238,104 @@ export const verificationService = {
       await Promise.all(deletePromises);
     } catch (error) {
       console.error('Error deleting verification codes:', error);
-      // Don't throw - this is a cleanup operation
     }
   },
 
-  // Resend verification code with improved error handling
   async resendVerificationCode(userId: string, email: string): Promise<{ success: boolean; code?: string; message?: string }> {
-    try {
-      // Check if there's a recent valid code
-      const hasPending = await this.hasPendingVerification(userId);
-      
-      if (hasPending) {
-        // Get the existing pending code
-        const q = query(
-          verificationCodesCollection,
-          where('userId', '==', userId),
-          where('verified', '==', false)
-        );
-        
-        const querySnapshot: QuerySnapshot<DocumentData> = await getDocs(q);
-        for (const doc of querySnapshot.docs) {
-          const data = doc.data();
-          const expiresAt = data.expiresAt.toDate();
-          if (expiresAt > new Date()) {
-            // Resend the existing valid code
-            await this.sendVerificationEmail(email, data.code);
-            return { 
-              success: true, 
-              code: data.code,
-              message: 'Verification code resent successfully.' 
-            };
-          }
-        }
+try {
+// Check if there's a recent valid code
+const hasPending = await this.hasPendingVerification(userId);
+  if (hasPending) {
+    const q = query(
+      verificationCodesCollection,
+      where('userId', '==', userId),
+      where('verified', '==', false)
+    );
+    
+    const querySnapshot: QuerySnapshot<DocumentData> = await getDocs(q);
+    for (const doc of querySnapshot.docs) {
+      const data = doc.data();
+      const expiresAt = data.expiresAt.toDate();
+      if (expiresAt > new Date()) {
+        await this.sendVerificationEmail(email, data.code);
+        return { 
+          success: true, 
+          code: data.code,
+          message: 'Verification code resent successfully.' 
+        };
       }
-      
-      // Create and send new verification code
-      const verificationCode = await this.createVerificationCode(userId, email);
-      await this.sendVerificationEmail(email, verificationCode.code);
-      
-      return { 
-        success: true, 
-        code: verificationCode.code,
-        message: 'New verification code sent successfully.' 
-      };
-      
-    } catch (error: any) {
-      console.error('Error resending verification code:', error);
-      
-      return { 
-        success: false, 
-        message: error.message || 'Failed to resend verification code. Please try again.' 
-      };
     }
-  },
-
-  // Check if user has a pending verification
-  async hasPendingVerification(userId: string): Promise<boolean> {
-    try {
-      const q = query(
-        verificationCodesCollection,
-        where('userId', '==', userId),
-        where('verified', '==', false)
-      );
-      
-      const querySnapshot: QuerySnapshot<DocumentData> = await getDocs(q);
-      
-      if (querySnapshot.empty) {
-        return false;
-      }
-      
-      // Check if any code is not expired
-      for (const doc of querySnapshot.docs) {
-        const data = doc.data();
-        const expiresAt = data.expiresAt.toDate();
-        if (expiresAt > new Date()) {
-          return true;
-        }
-      }
-      
-      return false;
-    } catch (error) {
-      console.error('Error checking pending verification:', error);
-      return false;
+  }
+  
+  // Create and send new verification code
+  const verificationCode = await this.createVerificationCode(userId, email);
+  await this.sendVerificationEmail(email, verificationCode.code);
+  
+  return { 
+    success: true, 
+    code: verificationCode.code,
+    message: 'New verification code sent successfully.' 
+  };
+  
+} catch (error: any) {
+  console.error('Error resending verification code:', error);
+  
+  return { 
+    success: false, 
+    message: error.message || 'Failed to resend verification code. Please try again.' 
+  };
+}
+},
+async hasPendingVerification(userId: string): Promise<boolean> {
+try {
+const q = query(
+verificationCodesCollection,
+where('userId', '==', userId),
+where('verified', '==', false)
+);
+  const querySnapshot: QuerySnapshot<DocumentData> = await getDocs(q);
+  
+  if (querySnapshot.empty) {
+    return false;
+  }
+  
+  for (const doc of querySnapshot.docs) {
+    const data = doc.data();
+    const expiresAt = data.expiresAt.toDate();
+    if (expiresAt > new Date()) {
+      return true;
     }
-  },
-
-  // Get remaining time for a verification code
-  async getCodeRemainingTime(userId: string): Promise<number> {
-    try {
-      const q = query(
-        verificationCodesCollection,
-        where('userId', '==', userId),
-        where('verified', '==', false)
-      );
-      
-      const querySnapshot: QuerySnapshot<DocumentData> = await getDocs(q);
-      
-      for (const doc of querySnapshot.docs) {
-        const data = doc.data();
-        const expiresAt = data.expiresAt.toDate();
-        const remaining = expiresAt.getTime() - Date.now();
-        
-        if (remaining > 0) {
-          return Math.floor(remaining / 1000); // Return in seconds
-        }
-      }
-      
-      return 0;
-    } catch (error) {
-      console.error('Error getting code remaining time:', error);
-      return 0;
+  }
+  
+  return false;
+} catch (error) {
+  console.error('Error checking pending verification:', error);
+  return false;
+}
+},
+async getCodeRemainingTime(userId: string): Promise<number> {
+try {
+const q = query(
+verificationCodesCollection,
+where('userId', '==', userId),
+where('verified', '==', false)
+);
+  const querySnapshot: QuerySnapshot<DocumentData> = await getDocs(q);
+  
+  for (const doc of querySnapshot.docs) {
+    const data = doc.data();
+    const expiresAt = data.expiresAt.toDate();
+    const remaining = expiresAt.getTime() - Date.now();
+    
+    if (remaining > 0) {
+      return Math.floor(remaining / 1000);
     }
-  },
+  }
+  
+  return 0;
+} catch (error) {
+  console.error('Error getting code remaining time:', error);
+  return 0;
+}
+},
 };

@@ -24,21 +24,24 @@ export default function RegisterScreen() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
   const router = useRouter();
 
   const handleRegister = async () => {
+    setErrorMessage('');
+
     if (!name || !email || !password || !confirmPassword) {
-      Alert.alert('Error', 'Please fill in all fields');
+      setErrorMessage('Please fill in all fields');
       return;
     }
 
     if (password !== confirmPassword) {
-      Alert.alert('Error', 'Passwords do not match');
+      setErrorMessage('Passwords do not match');
       return;
     }
 
     if (password.length < 6) {
-      Alert.alert('Error', 'Password must be at least 6 characters long');
+      setErrorMessage('Password must be at least 6 characters long');
       return;
     }
 
@@ -46,49 +49,64 @@ export default function RegisterScreen() {
       setLoading(true);
       console.log('Starting registration...');
       
-      // Create user with email and password
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       console.log('User created:', userCredential.user.uid);
       
-      // Update user profile with name
       await updateProfile(userCredential.user, {
         displayName: name,
       });
       
-      // Create and send verification code
-      const verificationCode = await verificationService.createVerificationCode(
-        userCredential.user.uid,
-        email
-      );
-      
-      await verificationService.sendVerificationEmail(email, verificationCode.code);
-      
-      console.log('Verification code sent');
-      
-      // Redirect to OTP verification screen
-      router.push({
-        pathname: '/(auth)/verify-otp',
-        params: { 
-          email,
-          userId: userCredential.user.uid 
-        }
-      });
+      try {
+        const verificationCode = await verificationService.createVerificationCode(
+          userCredential.user.uid,
+          email
+        );
+        
+        await verificationService.sendVerificationEmail(email, verificationCode.code);
+        console.log('Verification code sent');
+        
+        // Navigate to verify-otp screen
+        router.push({
+          pathname: '/(auth)/verify-otp',
+          params: { 
+            email,
+            userId: userCredential.user.uid 
+          }
+        });
+        
+      } catch (verifyError: any) {
+        console.error('Verification error:', verifyError);
+        setErrorMessage('Account created, but verification email failed. Redirecting...');
+        
+        // Still redirect to OTP screen even if email fails
+        setTimeout(() => {
+          router.push({
+            pathname: '/(auth)/verify-otp',
+            params: { 
+              email,
+              userId: userCredential.user.uid 
+            }
+          });
+        }, 2000);
+      }
       
     } catch (error: any) {
       console.error('Registration error:', error);
-      let errorMessage = 'Registration failed. Please try again.';
+      let errorMsg = 'Registration failed. Please try again.';
       
       if (error.code === 'auth/email-already-in-use') {
-        errorMessage = 'An account with this email already exists.';
+        errorMsg = 'An account with this email already exists.';
       } else if (error.code === 'auth/invalid-email') {
-        errorMessage = 'Invalid email address.';
+        errorMsg = 'Invalid email address.';
       } else if (error.code === 'auth/weak-password') {
-        errorMessage = 'Password is too weak. Please use a stronger password.';
+        errorMsg = 'Password is too weak. Please use a stronger password.';
       } else if (error.code === 'auth/network-request-failed') {
-        errorMessage = 'Network error. Please check your internet connection.';
+        errorMsg = 'Network error. Please check your internet connection.';
+      } else if (error.message) {
+        errorMsg = error.message;
       }
       
-      Alert.alert('Registration Error', errorMessage);
+      setErrorMessage(errorMsg);
     } finally {
       setLoading(false);
     }
@@ -110,12 +128,22 @@ export default function RegisterScreen() {
         </View>
 
         <View style={styles.form}>
+          {errorMessage ? (
+            <View style={styles.errorContainer}>
+              <Ionicons name="alert-circle" size={20} color={colors.error} />
+              <Text style={styles.errorText}>{errorMessage}</Text>
+            </View>
+          ) : null}
+
           <Text style={styles.label}>Full Name</Text>
           <TextInput
             style={styles.input}
             placeholder="Enter your full name"
             value={name}
-            onChangeText={setName}
+            onChangeText={(text) => {
+              setName(text);
+              setErrorMessage('');
+            }}
             placeholderTextColor={colors.textSecondary}
           />
 
@@ -124,7 +152,10 @@ export default function RegisterScreen() {
             style={styles.input}
             placeholder="Enter your email"
             value={email}
-            onChangeText={setEmail}
+            onChangeText={(text) => {
+              setEmail(text);
+              setErrorMessage('');
+            }}
             autoCapitalize="none"
             keyboardType="email-address"
             placeholderTextColor={colors.textSecondary}
@@ -136,7 +167,10 @@ export default function RegisterScreen() {
               style={styles.passwordInput}
               placeholder="Enter your password"
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(text) => {
+                setPassword(text);
+                setErrorMessage('');
+              }}
               secureTextEntry={!showPassword}
               placeholderTextColor={colors.textSecondary}
             />
@@ -158,7 +192,10 @@ export default function RegisterScreen() {
               style={styles.passwordInput}
               placeholder="Confirm your password"
               value={confirmPassword}
-              onChangeText={setConfirmPassword}
+              onChangeText={(text) => {
+                setConfirmPassword(text);
+                setErrorMessage('');
+              }}
               secureTextEntry={!showConfirmPassword}
               placeholderTextColor={colors.textSecondary}
             />
@@ -241,6 +278,21 @@ const styles = StyleSheet.create({
     padding: 24,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  errorContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.error + '20',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+    gap: 8,
+  },
+  errorText: {
+    flex: 1,
+    color: colors.error,
+    fontSize: 14,
+    fontWeight: '500',
   },
   label: {
     fontSize: 16,

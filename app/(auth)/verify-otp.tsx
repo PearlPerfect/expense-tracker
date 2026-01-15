@@ -14,7 +14,7 @@ import { auth } from '@/firebase/config';
 import { colors } from '@/constants/colors';
 import { Ionicons } from '@expo/vector-icons';
 import { verificationService } from '@/firebase/verificationService';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { signOut } from 'firebase/auth';
 import { useAppDispatch } from '@/hooks/redux';
 import { setEmailVerified } from '@/store/slices/settingsSlice';
 
@@ -25,14 +25,13 @@ export default function VerifyOtpScreen() {
   const [timer, setTimer] = useState(60);
   const [canResend, setCanResend] = useState(false);
   const [verificationError, setVerificationError] = useState<string | null>(null);
-  const otpInputs = useRef<Array<TextInput | null>>([]);
+  const otpInputs = useRef<(TextInput | null)[]>([]);
   const router = useRouter();
   const params = useLocalSearchParams();
   const email = params.email as string;
   const userId = params.userId as string;
   const dispatch = useAppDispatch();
 
-  // Timer for resend OTP
   useEffect(() => {
     let interval: NodeJS.Timeout;
     
@@ -53,7 +52,6 @@ export default function VerifyOtpScreen() {
     };
   }, [timer, canResend]);
 
-  // Check for existing valid code on mount
   useEffect(() => {
     const checkExistingCode = async () => {
       if (userId) {
@@ -72,7 +70,6 @@ export default function VerifyOtpScreen() {
     checkExistingCode();
   }, [userId]);
 
-  // Focus first input on mount
   useEffect(() => {
     if (otpInputs.current[0]) {
       setTimeout(() => {
@@ -82,11 +79,9 @@ export default function VerifyOtpScreen() {
   }, []);
 
   const handleOtpChange = (value: string, index: number) => {
-    // Clear any previous errors
     setVerificationError(null);
 
     if (value.length > 1) {
-      // Handle paste
       const pastedOtp = value.split('').slice(0, 6);
       const newOtp = [...otp];
       pastedOtp.forEach((char, i) => {
@@ -94,7 +89,6 @@ export default function VerifyOtpScreen() {
       });
       setOtp(newOtp);
       
-      // Focus last input
       const lastIndex = Math.min(5, pastedOtp.length - 1);
       if (otpInputs.current[lastIndex]) {
         otpInputs.current[lastIndex]?.focus();
@@ -106,7 +100,6 @@ export default function VerifyOtpScreen() {
     newOtp[index] = value;
     setOtp(newOtp);
 
-    // Auto-focus next input
     if (value && index < 5) {
       if (otpInputs.current[index + 1]) {
         otpInputs.current[index + 1]?.focus();
@@ -116,7 +109,6 @@ export default function VerifyOtpScreen() {
 
   const handleKeyPress = (e: any, index: number) => {
     if (e.nativeEvent.key === 'Backspace' && !otp[index] && index > 0) {
-      // Move to previous input on backspace
       if (otpInputs.current[index - 1]) {
         otpInputs.current[index - 1]?.focus();
       }
@@ -144,7 +136,6 @@ export default function VerifyOtpScreen() {
       const result = await verificationService.verifyCode(userId, otpCode);
       
       if (result.success) {
-        // Update Redux state
         dispatch(setEmailVerified(true));
         
         Alert.alert(
@@ -160,13 +151,11 @@ export default function VerifyOtpScreen() {
           ]
         );
         
-        // Auto-redirect after 2 seconds
         setTimeout(() => {
           router.replace('/(tabs)');
         }, 2000);
       } else {
         setVerificationError(result.message || 'Invalid verification code');
-        // Clear OTP on invalid code
         setOtp(['', '', '', '', '', '']);
         if (otpInputs.current[0]) {
           otpInputs.current[0].focus();
@@ -197,15 +186,11 @@ export default function VerifyOtpScreen() {
           [{ text: 'OK' }]
         );
         
-        // Reset timer
         setTimer(60);
         setCanResend(false);
         setOtp(['', '', '', '', '', '']);
-        
-        // Clear any errors
         setVerificationError(null);
         
-        // Focus first input
         setTimeout(() => {
           if (otpInputs.current[0]) {
             otpInputs.current[0].focus();
@@ -268,7 +253,9 @@ export default function VerifyOtpScreen() {
             {otp.map((digit, index) => (
               <TextInput
                 key={index}
-                ref={(ref) => (otpInputs.current[index] = ref)}
+                ref={(ref) => {
+                  otpInputs.current[index] = ref;
+                }}
                 style={[
                   styles.otpInput,
                   verificationError && styles.otpInputError
